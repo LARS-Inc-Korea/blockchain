@@ -1,0 +1,124 @@
+version: '3.8'
+
+services:
+  # Fabric CA - Certificate Authority
+  ca.org1.lars.local:
+    image: hyperledger/fabric-ca:latest
+    environment:
+      FABRIC_CA_HOME: /etc/hyperledger/fabric-ca-server
+      FABRIC_CA_SERVER_CA_NAME: ca-org1
+      FABRIC_CA_SERVER_CA_CERTFILE: /etc/hyperledger/fabric-ca-server-config/ca.org1.lars.local-cert.pem
+      FABRIC_CA_SERVER_CA_KEYFILE: /etc/hyperledger/fabric-ca-server-config/ca.org1.lars.local-key.pem
+      FABRIC_CA_SERVER_PORT: 7054
+    ports:
+      - "7054:7054"
+    command: sh -c 'fabric-ca-server start -b admin:admin'
+    volumes:
+      - fabric-ca:/etc/hyperledger/fabric-ca-server-config
+    networks:
+      - larsbcn
+
+  # ZooKeeper for Kafka
+  zookeeper:
+    image: hyperledger/fabric-zookeeper:latest
+    environment:
+      ZOO_MY_ID: 1
+      ZOO_SERVERS: server.1=zookeeper:2888:3888
+    ports:
+      - "2181:2181"
+    networks:
+      - larsbcn
+
+  # Kafka for ordering
+  kafka:
+    image: hyperledger/fabric-kafka:latest
+    environment:
+      KAFKA_BROKER_ID: 1
+      KAFKA_ZOOKEEPER_CONNECT: zookeeper:2181
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_LISTENERS: PLAINTEXT://0.0.0.0:9092
+    ports:
+      - "9092:9092"
+    depends_on:
+      - zookeeper
+    networks:
+      - larsbcn
+
+  # Orderer
+  orderer.lars.local:
+    image: hyperledger/fabric-orderer:latest
+    environment:
+      ORDERER_GENERAL_LOGLEVEL: INFO
+      ORDERER_GENERAL_LISTENADDRESS: 0.0.0.0
+      ORDERER_GENERAL_LISTENPORT: 7050
+      ORDERER_GENERAL_GENESISMETHOD: file
+      ORDERER_GENERAL_GENESISFILE: /var/hyperledger/orderer/orderer.genesis.block
+      ORDERER_GENERAL_LOCALMSPID: OrdererMSP
+      ORDERER_GENERAL_LOCALMSPDIR: /var/hyperledger/orderer/msp
+      ORDERER_GENERAL_TLS_ENABLED: 'false'
+    ports:
+      - "7050:7050"
+    command: orderer
+    volumes:
+      - ./config/genesis.block:/var/hyperledger/orderer/orderer.genesis.block
+      - ./network/orderer:/var/hyperledger/orderer
+    depends_on:
+      - kafka
+    networks:
+      - larsbcn
+
+  # Peer Org1
+  peer0.org1.lars.local:
+    image: hyperledger/fabric-peer:latest
+    environment:
+      CORE_PEER_ID: peer0.org1.lars.local
+      CORE_PEER_ADDRESS: peer0.org1.lars.local:7051
+      CORE_PEER_LISTENADDRESS: 0.0.0.0:7051
+      CORE_PEER_GOSSIP_BOOTSTRAP: peer0.org1.lars.local:7051
+      CORE_PEER_GOSSIP_EXTERNALENDPOINT: peer0.org1.lars.local:7051
+      CORE_PEER_LOCALMSPID: Org1MSP
+      CORE_PEER_LOCALMSPDIR: /etc/hyperledger/msp/peer
+      CORE_PEER_TLS_ENABLED: 'false'
+      CORE_CHAINCODE_LOGGING_LEVEL: INFO
+      CORE_VM_DOCKER_HOSTCONFIG_NETWORKMODE: blockchain_larsbcn
+    ports:
+      - "7051:7051"
+      - "7052:7052"
+      - "7053:7053"
+    command: peer node start
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ./network/peer0.org1:/var/hyperledger/production
+    depends_on:
+      - orderer.lars.local
+    networks:
+      - larsbcn
+
+  # CLI for testing
+  cli:
+    image: hyperledger/fabric-tools:latest
+    environment:
+      CORE_PEER_ID: cli
+      CORE_PEER_ADDRESS: peer0.org1.lars.local:7051
+      CORE_PEER_LOCALMSPID: Org1MSP
+      CORE_PEER_LOCALMSPDIR: /opt/gopath/src/github.com/hyperledger/fabric/peer/crypto/peerOrganizations/org1.lars.local/users/Admin@org1.lars.local/msp
+      CORE_PEER_TLS_ENABLED: 'false'
+      GOPATH: /opt/gopath
+    working_dir: /opt/gopath/src/github.com/hyperledger/fabric/peer
+    command: /bin/bash
+    tty: true
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ./network:/opt/gopath/src/github.com/hyperledger/fabric/peer/crypto
+      - ./chaincode:/opt/gopath/src/github.com/hyperledger/fabric/peer/chaincode
+    depends_on:
+      - peer0.org1.lars.local
+    networks:
+      - larsbcn
+
+volumes:
+  fabric-ca:
+
+networks:
+  larsbcn:
+    driver: bridge
